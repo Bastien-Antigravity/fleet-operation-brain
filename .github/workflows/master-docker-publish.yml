@@ -1,5 +1,5 @@
 # [FLEET-ARCHITECT] Centralized GHCR Container Build & Publish Engine
-# Sync-ID: 2026-11-23-GHCR-001
+# Sync-ID: 2026-12-03-GHCR-002
 name: Fleet Master GHCR Publish
 
 on:
@@ -32,11 +32,12 @@ jobs:
       version: ${{ steps.verify.outputs.version }}
       image_name: ${{ steps.verify.outputs.image_name }}
       target_branch: ${{ steps.verify.outputs.target_branch }}
+      target_sha: ${{ steps.verify.outputs.target_sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Verify VERSION.txt & Dockerfile Standards
         id: verify
@@ -53,7 +54,9 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
           TARGET_BRANCH="${{ github.event.workflow_run.head_branch || github.ref_name }}"
+          TARGET_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
           echo "target_branch=$TARGET_BRANCH" >> "$GITHUB_OUTPUT"
+          echo "target_sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
 
           DOCKERFILE_PATH="${{ inputs.dockerfile }}"
           if [ ! -f "$DOCKERFILE_PATH" ]; then
@@ -83,7 +86,7 @@ jobs:
             IMAGE_NAME="${{ env.REGISTRY }}/${OWNER_LOWER}/${PKG_LOWER}"
           fi
           echo "image_name=$IMAGE_NAME" >> "$GITHUB_OUTPUT"
-          echo "Verified GHCR target: $IMAGE_NAME (branch: $TARGET_BRANCH, version: $VERSION)"
+          echo "Verified GHCR target: $IMAGE_NAME (branch: $TARGET_BRANCH, sha: $TARGET_SHA, version: $VERSION)"
 
   build-and-push:
     name: Build & Push Image to GHCR
@@ -97,7 +100,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.pre-build-gate.outputs.target_branch }}
+          ref: ${{ needs.pre-build-gate.outputs.target_sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -126,3 +132,21 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ needs.pre-build-gate.outputs.image_name }}
+          cache-to: type=gha,mode=max,scope=${{ needs.pre-build-gate.outputs.image_name }}
+
+      - name: Dispatch fleet-event to sandbox-testing
+        if: ${{ success() && (needs.pre-build-gate.outputs.target_branch == 'develop' || needs.pre-build-gate.outputs.target_branch == 'main') }}
+        run: |
+          if [ -n "${{ secrets.FLEET_ACCESS_TOKEN }}" ]; then
+            echo "📡 Dispatching post-GHCR fleet-event to sandbox-testing..."
+            curl -L \
+              -X POST \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${{ secrets.FLEET_ACCESS_TOKEN }}" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              https://api.github.com/repos/Bastien-Antigravity/sandbox-testing/dispatches \
+              -d '{"event_type": "fleet-event", "client_payload": {"repo": "${{ github.repository }}", "branch": "${{ needs.pre-build-gate.outputs.target_branch }}", "image": "${{ needs.pre-build-gate.outputs.image_name }}"}}' || true
+          else
+            echo "FLEET_ACCESS_TOKEN secret not present, skipping sandbox dispatch."
+          fi

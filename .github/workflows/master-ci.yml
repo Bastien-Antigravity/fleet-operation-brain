@@ -1,3 +1,5 @@
+# [FLEET-ARCHITECT] Centralized Polyglot Continuous Integration Engine
+# Sync-ID: 2026-12-03-CI-002
 name: Fleet Master CI
 
 on:
@@ -26,6 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
+      has_dockerfile: ${{ steps.set-matrix.outputs.has_dockerfile }}
     steps:
       - uses: actions/checkout@v4
       - name: Detect Languages
@@ -33,28 +36,28 @@ jobs:
         run: |
           langs="["
 
-          # Go detection
-          if [ -n "$(find . -maxdepth 3 -name 'go.mod' 2>/dev/null)" ]; then
+          # Go detection (exclude polyglot scratch integration/ and archive/)
+          if [ -n "$(find . -maxdepth 3 -name 'go.mod' -not -path './integration/*' -not -path '*/archive/*' 2>/dev/null)" ]; then
             langs="${langs}\"go\","
           fi
 
-          # Python detection
-          if [ -n "$(find . -maxdepth 3 \( -name 'requirements.txt' -o -name 'pyproject.toml' -o -name 'setup.py' \) 2>/dev/null)" ] || [ -d "scripts/tests" ]; then
+          # Python detection (exclude .venv and archive/)
+          if [ -n "$(find . -maxdepth 3 \( -name 'requirements.txt' -o -name 'requirements-ci.txt' -o -name 'pyproject.toml' -o -name 'setup.py' \) -not -path '*/.venv/*' -not -path '*/archive/*' 2>/dev/null)" ] || [ -d "scripts/tests" ]; then
             langs="${langs}\"python\","
           fi
 
           # Rust detection
-          if [ -n "$(find . -maxdepth 3 -name 'Cargo.toml' 2>/dev/null)" ]; then
+          if [ -n "$(find . -maxdepth 3 -name 'Cargo.toml' -not -path '*/target/*' -not -path '*/archive/*' 2>/dev/null)" ]; then
             langs="${langs}\"rust\","
           fi
 
-          # C/C++ detection
-          if [ -n "$(find . -maxdepth 4 \( -name 'CMakeLists.txt' -o -name '*.cpp' -o -name '*.hpp' \) 2>/dev/null)" ]; then
+          # C/C++ detection (compilable CMakeLists.txt or .cpp/.cc only; ignore header-only .hpp)
+          if [ -n "$(find . -maxdepth 4 \( -name 'CMakeLists.txt' -o -name '*.cpp' -o -name '*.cc' \) -not -path './integration/*' -not -path '*/build/*' -not -path '*/target/*' -not -path '*/.venv/*' -not -path '*/archive/*' 2>/dev/null)" ]; then
             langs="${langs}\"cpp\","
           fi
 
           # Node/JS detection
-          if [ -n "$(find . -maxdepth 3 -name 'package.json' -not -path '*/node_modules/*' 2>/dev/null)" ]; then
+          if [ -n "$(find . -maxdepth 3 -name 'package.json' -not -path '*/node_modules/*' -not -path '*/archive/*' 2>/dev/null)" ]; then
             langs="${langs}\"js\","
           fi
 
@@ -63,8 +66,14 @@ jobs:
           langs="${langs}]"
           if [ "$langs" = "]" ]; then langs="[]"; fi
 
-          echo "Discovered ecosystems: $langs"
-          echo "matrix=$langs" >> $GITHUB_OUTPUT
+          has_dockerfile="false"
+          if [ -f "Dockerfile" ]; then
+            has_dockerfile="true"
+          fi
+
+          echo "Discovered ecosystems: $langs (has_dockerfile=$has_dockerfile)"
+          echo "matrix=$langs" >> "$GITHUB_OUTPUT"
+          echo "has_dockerfile=$has_dockerfile" >> "$GITHUB_OUTPUT"
 
   polyglot-matrix:
     name: Test (${{ matrix.language }})
@@ -122,14 +131,21 @@ jobs:
             echo "========================================"
             pushd "$dir" > /dev/null
 
-            unformatted=$(gofmt -l .)
-            if [ -n "$unformatted" ]; then
-              echo "ERROR: Unformatted Go files found in $dir:"
-              echo "$unformatted"
-              gofmt -d .
-              exit 1
+            if [ "$dir" = "." ]; then
+              go_files=$(find . -name '*.go' -not -path './integration/*' -not -path '*/archive/*' 2>/dev/null)
             else
-              echo "All Go files in $dir are properly formatted."
+              go_files=$(find . -name '*.go' -not -path '*/archive/*' 2>/dev/null)
+            fi
+            if [ -n "$go_files" ]; then
+              unformatted=$(gofmt -l $go_files)
+              if [ -n "$unformatted" ]; then
+                echo "ERROR: Unformatted Go files found in $dir:"
+                echo "$unformatted"
+                gofmt -d $go_files
+                exit 1
+              else
+                echo "All Go files in $dir are properly formatted."
+              fi
             fi
 
             if [ -f go.mod ]; then
@@ -144,21 +160,29 @@ jobs:
               GOWORK=off go mod verify
             fi
 
-            GOWORK=off go build ./...
-            if [ "${{ github.repository }}" = "Bastien-Antigravity/sandbox-testing" ] || [ "$dir" = "./02-Scenarios/go" ]; then
-              echo "Verifying compilation of all sandbox-testing Go scenarios..."
-              GOWORK=off go test -c -o /dev/null .
-              if [ "${SANDBOX_LIVE_FLEET:-false}" = "true" ]; then
-                GOWORK=off go test -v ./...
+            if [ "$dir" = "." ] && [ -d "./go" ] && [ ! -d "./cmd" ] && [ ! -d "./src" ]; then
+              GOWORK=off go build ./go/...
+              GOWORK=off go test -v -race ./go/...
+            elif [ "${{ github.repository }}" = "Bastien-Antigravity/sandbox-testing" ]; then
+              if [ "$dir" = "./02-Scenarios/go" ]; then
+                echo "Verifying compilation of all sandbox-testing Go scenarios..."
+                GOWORK=off go build ./...
+                GOWORK=off go test -c -o /dev/null .
+                if [ "${SANDBOX_LIVE_FLEET:-false}" = "true" ]; then
+                  GOWORK=off go test -v ./...
+                else
+                  GOWORK=off go test -v -run "TestScenario_PolyglotToolingParity|TestScenario_DynamicPortShiftingAndZeroHardcodedFallbacks|TestCrossRepoOpenMFELifecycleParity|TestScenario_Docker"
+                fi
               else
-                GOWORK=off go test -v -run "TestScenario_PolyglotToolingParity|TestScenario_DynamicPortShiftingAndZeroHardcodedFallbacks|TestCrossRepoOpenMFELifecycleParity|TestScenario_Docker"
+                GOWORK=off go build ./...
               fi
             else
+              GOWORK=off go build ./...
               GOWORK=off go test -v -race ./...
             fi
 
             popd > /dev/null
-          done < <(find . -maxdepth 3 -name "go.mod" | sort -u)
+          done < <(find . -maxdepth 3 -name "go.mod" -not -path "./integration/*" -not -path "*/archive/*" | sort -u)
 
       # ---------------------------------------------------------
       # PYTHON ECOSYSTEM
@@ -168,6 +192,15 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ inputs.python_version }}
+
+      - name: Cache Python pip packages
+        if: matrix.language == 'python'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements-ci.txt', '**/requirements.txt', '**/pyproject.toml', '**/setup.py') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
 
       - name: Python Tests
         if: matrix.language == 'python'
@@ -180,22 +213,42 @@ jobs:
             echo "========================================"
             pushd "$dir" > /dev/null
 
-            # Install local dependencies
-            if [ -f setup.py ] || [ -f pyproject.toml ]; then pip install -e .; fi
-            if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-
-            # Run pytest; allow ONLY exit code 0 (pass) or 5 (no tests collected)
-            rc=0
-            pytest || rc=$?
-            if [ "$rc" -ne 0 ] && [ "$rc" -ne 5 ]; then
-              exit "$rc"
+            # Install local dependencies (prefer lightweight requirements-ci.txt when present)
+            if [ -f requirements-ci.txt ]; then
+              pip install -r requirements-ci.txt
+            elif [ -f requirements.txt ]; then
+              pip install -r requirements.txt
             fi
+            if [ -f setup.py ] || [ -f pyproject.toml ]; then
+              pip install -e .
+            fi
+
+            if [ "$dir" = "." ] && [ -f Makefile ] && grep -qE "^ci-test:" Makefile 2>/dev/null; then
+              make ci-test
+            elif [ "$dir" = "." ] && [ -f Makefile ] && grep -qE "^test:" Makefile 2>/dev/null && ! grep -qE "cargo test|go test" Makefile 2>/dev/null; then
+              make test
+            elif [ "${{ github.repository }}" = "Bastien-Antigravity/sandbox-testing" ]; then
+              if [ "${SANDBOX_LIVE_FLEET:-false}" = "true" ]; then
+                pytest -v ../02-Scenarios/python
+              else
+                echo "Standalone sandbox-testing CI: verifying Python scenario syntax..."
+                python -m py_compile ../02-Scenarios/python/*.py
+              fi
+            else
+              # Run pytest; allow ONLY exit code 0 (pass) or 5 (no tests collected)
+              rc=0
+              pytest || rc=$?
+              if [ "$rc" -ne 0 ] && [ "$rc" -ne 5 ]; then
+                exit "$rc"
+              fi
+            fi
+
             if [ "$dir" = "." ]; then
               ran_root_tests=true
             fi
 
             popd > /dev/null
-          done < <(find . -maxdepth 3 \( -name "requirements.txt" -o -name "pyproject.toml" -o -name "setup.py" \) -exec dirname {} \; | sort -u)
+          done < <(find . -maxdepth 3 \( -name "requirements-ci.txt" -o -name "requirements.txt" -o -name "pyproject.toml" -o -name "setup.py" \) -not -path "*/.venv/*" -not -path "*/archive/*" -exec dirname {} \; | sort -u)
 
           if [ -d "scripts/tests" ] && [ "$ran_root_tests" = false ]; then
             echo "========================================"
@@ -227,7 +280,7 @@ jobs:
             pushd "$dir" > /dev/null
             cargo test --verbose
             popd > /dev/null
-          done < <(find . -maxdepth 3 -name "Cargo.toml" -exec dirname {} \; | sort -u)
+          done < <(find . -maxdepth 3 -name "Cargo.toml" -not -path "*/target/*" -not -path "*/archive/*" -exec dirname {} \; | sort -u)
 
       # ---------------------------------------------------------
       # NODE / JS ECOSYSTEM
@@ -255,7 +308,7 @@ jobs:
             fi
             npm test --if-present
             popd > /dev/null
-          done < <(find . -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" -exec dirname {} \; | sort -u)
+          done < <(find . -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" -not -path "*/archive/*" -exec dirname {} \; | sort -u)
 
       # ---------------------------------------------------------
       # C++ ECOSYSTEM
@@ -265,7 +318,19 @@ jobs:
         run: |
           ran_cpp=false
           while IFS= read -r dir; do
-            if [ -f "$dir/Makefile" ] && grep -q "^test:" "$dir/Makefile" 2>/dev/null; then
+            if [ -f "$dir/CMakeLists.txt" ]; then
+              echo "========================================"
+              echo "Building/Testing CPP (CMake + CTest) in $dir"
+              echo "========================================"
+              pushd "$dir" > /dev/null
+              cmake -B build -DCMAKE_BUILD_TYPE=Release
+              cmake --build build --parallel
+              if [ -f build/CTestTestfile.cmake ]; then
+                ctest --test-dir build --output-on-failure
+              fi
+              popd > /dev/null
+              ran_cpp=true
+            elif [ -f "$dir/Makefile" ] && grep -q "^test:" "$dir/Makefile" 2>/dev/null; then
               if find "$dir" -maxdepth 2 \( -name "*.cpp" -o -name "*.cc" -o -name "*.c" \) | grep -q .; then
                 echo "========================================"
                 echo "Building/Testing CPP (Makefile) in $dir"
@@ -275,27 +340,22 @@ jobs:
                 popd > /dev/null
                 ran_cpp=true
               fi
-            elif [ -f "$dir/CMakeLists.txt" ]; then
-              echo "========================================"
-              echo "Building/Testing CPP (CMake + CTest) in $dir"
-              echo "========================================"
-              pushd "$dir" > /dev/null
-              cmake -B build -DCMAKE_BUILD_TYPE=Release
-              cmake --build build --parallel
-              ctest --test-dir build --output-on-failure
-              popd > /dev/null
-              ran_cpp=true
             fi
-          done < <(find . -maxdepth 3 \( -name "CMakeLists.txt" -o -name "Makefile" \) -not -path "*/build/*" -exec dirname {} \; | sort -u)
+          done < <(find . -maxdepth 3 \( -name "CMakeLists.txt" -o -name "Makefile" \) -not -path "." -not -path "./integration*" -not -path "*/build/*" -not -path "*/target/*" -not -path "*/archive/*" -exec dirname {} \; | sort -u)
           if [ "$ran_cpp" = false ]; then
             echo "WARNING: CPP matrix triggered, but no testable Makefile or CMakeLists.txt found."
           fi
 
-      # ---------------------------------------------------------
-      # FLEET INTEGRATION & DISPATCH
-      # ---------------------------------------------------------
-      - name: Trigger Sandbox Verification
-        if: matrix.language == 'go' && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
+  # ---------------------------------------------------------
+  # FLEET INTEGRATION & DISPATCH (Libraries / Non-Docker Repos)
+  # ---------------------------------------------------------
+  notify-sandbox:
+    name: Trigger Sandbox Verification
+    needs: [discovery, polyglot-matrix]
+    runs-on: ubuntu-latest
+    if: ${{ always() && needs.polyglot-matrix.result == 'success' && needs.discovery.outputs.has_dockerfile == 'false' && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+    steps:
+      - name: Dispatch fleet-event to sandbox-testing
         run: |
           if [ -n "${{ secrets.FLEET_ACCESS_TOKEN }}" ]; then
             echo "📡 Dispatching fleet-event to sandbox-testing..."

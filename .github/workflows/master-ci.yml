@@ -99,10 +99,12 @@ jobs:
 
       - name: Configure Private Go Module Auth
         env:
-          GH_TOKEN: ${{ secrets.FLEET_ACCESS_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.FLEET_ACCESS_TOKEN }}
         run: |
           if [ -n "$GH_TOKEN" ]; then
             git config --global url."https://x-access-token:${GH_TOKEN}@github.com/Bastien-Antigravity/".insteadOf "https://github.com/Bastien-Antigravity/"
+          else
+            echo "FLEET_ACCESS_TOKEN not configured; public Bastien-Antigravity repositories will be fetched anonymously."
           fi
 
       - name: Build Core CGO Libraries (Dependencies)
@@ -123,9 +125,15 @@ jobs:
       # ---------------------------------------------------------
       - name: Go Native Checks & Tests
         if: matrix.language == 'go'
+        env:
+          HAS_FLEET_TOKEN: ${{ secrets.FLEET_ACCESS_TOKEN != '' }}
         run: |
           while IFS= read -r gomod; do
             dir=$(dirname "$gomod")
+            if [ "${{ github.repository }}" = "Bastien-Antigravity/sandbox-testing" ] && [ "$dir" = "./02-Scenarios/private-go" ] && [ "${HAS_FLEET_TOKEN}" != "true" ]; then
+              echo "SKIP: $dir requires FLEET_ACCESS_TOKEN (private web-interface module unavailable in public/fork CI)."
+              continue
+            fi
             echo "========================================"
             echo "Testing Go in $dir"
             echo "========================================"
@@ -171,8 +179,13 @@ jobs:
                 if [ "${SANDBOX_LIVE_FLEET:-false}" = "true" ]; then
                   GOWORK=off go test -v ./...
                 else
-                  GOWORK=off go test -v -run "TestScenario_PolyglotToolingParity|TestScenario_DynamicPortShiftingAndZeroHardcodedFallbacks|TestCrossRepoOpenMFELifecycleParity|TestScenario_Docker"
+                  GOWORK=off go test -v -run "TestScenario_PolyglotToolingParity|TestScenario_DynamicPortShiftingAndZeroHardcodedFallbacks|TestCrossRepoOpenMFELifecycleParity|TestScenario_Docker|TestPhase5HybridSecurity|TestPhase1Hardening"
                 fi
+              elif [ "$dir" = "./02-Scenarios/private-go" ]; then
+                echo "Verifying compilation and tests of sandbox-testing private-go scenarios..."
+                GOWORK=off go build ./...
+                GOWORK=off go test -c -o /dev/null .
+                GOWORK=off go test -v -run "TestPhase5WebInterfaceSecurity|TestVolatileSecretCipherParity|TestPhase1WebInterfaceReverseProxyHardening"
               else
                 GOWORK=off go build ./...
               fi
@@ -343,7 +356,8 @@ jobs:
             fi
           done < <(find . -maxdepth 3 \( -name "CMakeLists.txt" -o -name "Makefile" \) -not -path "." -not -path "./integration*" -not -path "*/build/*" -not -path "*/target/*" -not -path "*/archive/*" -exec dirname {} \; | sort -u)
           if [ "$ran_cpp" = false ]; then
-            echo "WARNING: CPP matrix triggered, but no testable Makefile or CMakeLists.txt found."
+            echo "ERROR: CPP matrix triggered, but no testable Makefile or CMakeLists.txt found." >&2
+            exit 1
           fi
 
   # ---------------------------------------------------------

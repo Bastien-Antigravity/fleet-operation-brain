@@ -130,6 +130,8 @@ jobs:
           context: ${{ inputs.context }}
           file: ${{ inputs.dockerfile }}
           push: true
+          build-args: |
+            FLEET_SYNC_SHA=${{ needs.pre-build-gate.outputs.target_sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ needs.pre-build-gate.outputs.image_name }}

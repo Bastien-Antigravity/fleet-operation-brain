@@ -1,5 +1,5 @@
 # [FLEET-ARCHITECT] Centralized Polyglot Continuous Integration Engine
-# Sync-ID: 2026-12-03-CI-002
+# Sync-ID: 2026-12-09-CI-003
 name: Fleet Master CI
 
 on:
@@ -51,8 +51,22 @@ jobs:
             langs="${langs}\"rust\","
           fi
 
-          # C/C++ detection (compilable CMakeLists.txt or .cpp/.cc only; ignore header-only .hpp)
-          if [ -n "$(find . -maxdepth 4 \( -name 'CMakeLists.txt' -o -name '*.cpp' -o -name '*.cc' \) -not -path './integration/*' -not -path '*/build/*' -not -path '*/target/*' -not -path '*/.venv/*' -not -path '*/archive/*' 2>/dev/null)" ]; then
+          # C/C++ detection (exact same predicate used by CPP Tests)
+          discover_cpp_dirs() {
+            if [ -f "./CMakeLists.txt" ]; then
+              echo "."
+            fi
+            while IFS= read -r dir; do
+              if [ -f "$dir/CMakeLists.txt" ]; then
+                echo "$dir"
+              elif [ -f "$dir/Makefile" ] && grep -qE "^test:" "$dir/Makefile" 2>/dev/null; then
+                if find "$dir" -maxdepth 2 \( -name "*.cpp" -o -name "*.cc" -o -name "*.c" \) 2>/dev/null | grep -q .; then
+                  echo "$dir"
+                fi
+              fi
+            done < <(find . -maxdepth 4 \( -name "CMakeLists.txt" -o -name "Makefile" \) -not -path "./Makefile" -not -path "./CMakeLists.txt" -not -path "./integration*" -not -path "*/build/*" -not -path "*/target/*" -not -path "*/.venv/*" -not -path "*/archive/*" -exec dirname {} \; 2>/dev/null | sort -u)
+          }
+          if [ -n "$(discover_cpp_dirs)" ]; then
             langs="${langs}\"cpp\","
           fi
 
@@ -107,17 +121,59 @@ jobs:
             echo "FLEET_ACCESS_TOKEN not configured; public Bastien-Antigravity repositories will be fetched anonymously."
           fi
 
+      - name: Cache Compiled Native FFI Libraries
+        if: matrix.language != 'go'
+        uses: actions/cache@v4
+        with:
+          path: ~/.bastien/lib
+          key: ${{ runner.os }}-bastien-ffi-${{ hashFiles('fleet-ffi.lock', 'Makefile', 'go.sum') }}
+
       - name: Build Core CGO Libraries (Dependencies)
         if: matrix.language != 'go'
         run: |
+          mkdir -p "$HOME/.bastien/lib"
+          echo "LD_LIBRARY_PATH=$HOME/.bastien/lib:${LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+
           if [ -f Makefile ] && grep -qE "^(build-lib|core)\b.*:" Makefile 2>/dev/null; then
             if grep -qE "^build-lib\b.*:" Makefile 2>/dev/null; then
-              make build-lib
+              GOWORK=off make build-lib
             else
-              make core
+              GOWORK=off make core
             fi
-          else
-            echo "No CGO build target found in Makefile, skipping."
+            find . -maxdepth 4 \( -name "lib*.so" -o -name "lib*.h" \) -not -path "*/target/*" -not -path "*/.venv/*" -not -path "*/archive/*" -exec cp -f {} "$HOME/.bastien/lib/" \; 2>/dev/null || true
+          fi
+
+          if [ -f fleet-ffi.lock ]; then
+            set -a
+            . ./fleet-ffi.lock
+            set +a
+            build_pinned_ffi() {
+              local repo="$1"
+              local sha="$2"
+              local libname="$3"
+              local pkg="$4"
+              if [ -z "$sha" ] || [ -f "$HOME/.bastien/lib/$libname" ]; then
+                return 0
+              fi
+              echo "Building pinned FFI library $libname from $repo@$sha..."
+              local tmpdir
+              tmpdir=$(mktemp -d)
+              git init "$tmpdir"
+              git -C "$tmpdir" fetch --depth 1 "https://github.com/Bastien-Antigravity/${repo}.git" "$sha"
+              git -C "$tmpdir" checkout FETCH_HEAD
+              (
+                cd "$tmpdir"
+                if [ -f go.sum ]; then
+                  GOWORK=off go mod download
+                  GOWORK=off go mod verify
+                fi
+                GOWORK=off CGO_ENABLED=1 CGO_CFLAGS="-D_GNU_SOURCE -std=gnu11" go build -buildmode=c-shared -o "$HOME/.bastien/lib/$libname" "$pkg"
+              )
+              rm -rf "$tmpdir"
+            }
+            build_pinned_ffi "distributed-config" "${DISTRIBUTED_CONFIG_SHA:-}" "libdistconf.so" "./cmd/libdistconf"
+            build_pinned_ffi "universal-logger" "${UNIVERSAL_LOGGER_SHA:-}" "libunilog.so" "./src/cgo_bridge"
+            build_pinned_ffi "safe-socket" "${SAFE_SOCKET_SHA:-}" "libsafesocket.so" "./cmd/libsafesocket"
           fi
 
       # ---------------------------------------------------------
@@ -291,7 +347,11 @@ jobs:
             echo "Testing Rust in $dir"
             echo "========================================"
             pushd "$dir" > /dev/null
-            cargo test --verbose
+            if [ -f Cargo.lock ]; then
+              cargo test --locked --verbose
+            else
+              cargo test --verbose
+            fi
             popd > /dev/null
           done < <(find . -maxdepth 3 -name "Cargo.toml" -not -path "*/target/*" -not -path "*/archive/*" -exec dirname {} \; | sort -u)
 
@@ -329,6 +389,20 @@ jobs:
       - name: CPP Tests
         if: matrix.language == 'cpp'
         run: |
+          discover_cpp_dirs() {
+            if [ -f "./CMakeLists.txt" ]; then
+              echo "."
+            fi
+            while IFS= read -r dir; do
+              if [ -f "$dir/CMakeLists.txt" ]; then
+                echo "$dir"
+              elif [ -f "$dir/Makefile" ] && grep -qE "^test:" "$dir/Makefile" 2>/dev/null; then
+                if find "$dir" -maxdepth 2 \( -name "*.cpp" -o -name "*.cc" -o -name "*.c" \) 2>/dev/null | grep -q .; then
+                  echo "$dir"
+                fi
+              fi
+            done < <(find . -maxdepth 4 \( -name "CMakeLists.txt" -o -name "Makefile" \) -not -path "./Makefile" -not -path "./CMakeLists.txt" -not -path "./integration*" -not -path "*/build/*" -not -path "*/target/*" -not -path "*/.venv/*" -not -path "*/archive/*" -exec dirname {} \; 2>/dev/null | sort -u)
+          }
           ran_cpp=false
           while IFS= read -r dir; do
             if [ -f "$dir/CMakeLists.txt" ]; then
@@ -343,8 +417,8 @@ jobs:
               fi
               popd > /dev/null
               ran_cpp=true
-            elif [ -f "$dir/Makefile" ] && grep -q "^test:" "$dir/Makefile" 2>/dev/null; then
-              if find "$dir" -maxdepth 2 \( -name "*.cpp" -o -name "*.cc" -o -name "*.c" \) | grep -q .; then
+            elif [ -f "$dir/Makefile" ] && grep -qE "^test:" "$dir/Makefile" 2>/dev/null; then
+              if find "$dir" -maxdepth 2 \( -name "*.cpp" -o -name "*.cc" -o -name "*.c" \) 2>/dev/null | grep -q .; then
                 echo "========================================"
                 echo "Building/Testing CPP (Makefile) in $dir"
                 echo "========================================"
@@ -354,7 +428,7 @@ jobs:
                 ran_cpp=true
               fi
             fi
-          done < <(find . -maxdepth 3 \( -name "CMakeLists.txt" -o -name "Makefile" \) -not -path "." -not -path "./integration*" -not -path "*/build/*" -not -path "*/target/*" -not -path "*/archive/*" -exec dirname {} \; | sort -u)
+          done < <(discover_cpp_dirs | sort -u)
           if [ "$ran_cpp" = false ]; then
             echo "ERROR: CPP matrix triggered, but no testable Makefile or CMakeLists.txt found." >&2
             exit 1

@@ -1,5 +1,5 @@
 # [FLEET-ARCHITECT] Centralized GHCR Container Build & Publish Engine
-# Sync-ID: 2026-12-03-GHCR-002
+# Sync-ID: 2026-12-09-GHCR-003
 name: Fleet Master GHCR Publish
 
 on:
@@ -69,11 +69,14 @@ jobs:
             exit 1
           fi
 
-          if grep -q "/workspace/microservice-toolbox" "$DOCKERFILE_PATH"; then
-            if ! grep -q "go work init" "$DOCKERFILE_PATH"; then
-              echo "ERROR: Dockerfile clones /workspace/microservice-toolbox without running 'go work init'" >&2
-              exit 1
-            fi
+          if grep -Eq "^[[:space:]]*[^#]*git[[:space:]]+clone.*(-b|--branch)[[:space:]]+(develop|main|master)\b" "$DOCKERFILE_PATH"; then
+            echo "ERROR: Dockerfile clones a floating branch (-b develop/main/master). Pin exact lockfiles or fleet-ffi.lock SHAs." >&2
+            exit 1
+          fi
+
+          if grep -Eq "^[[:space:]]*[^#]*go[[:space:]]+work[[:space:]]+init\b" "$DOCKERFILE_PATH"; then
+            echo "ERROR: Dockerfile runs 'go work init', overriding committed go.mod/go.sum. Build with GOWORK=off." >&2
+            exit 1
           fi
 
           PKG_NAME="${{ inputs.package_name }}"
@@ -130,8 +133,8 @@ jobs:
           context: ${{ inputs.context }}
           file: ${{ inputs.dockerfile }}
           push: true
-          build-args: |
-            FLEET_SYNC_SHA=${{ needs.pre-build-gate.outputs.target_sha }}
+          secrets: |
+            fleet_token=${{ secrets.FLEET_ACCESS_TOKEN }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ needs.pre-build-gate.outputs.image_name }}

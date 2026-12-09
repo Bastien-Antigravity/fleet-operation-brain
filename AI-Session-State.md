@@ -22,3 +22,6 @@ tags:
 ## 2026-12-09 — Deterministic `master-ci.yml` & Lockfile-Exact `master-docker-publish.yml`
 - Unified `master-ci.yml` C++ discovery and `CPP Tests` execution onto the identical `discover_cpp_dirs` `-maxdepth 4` predicate, added `actions/cache@v4` on `~/.bastien/lib` + commit-pinned `fleet-ffi.lock` CGO library compilation, and enforced `cargo test --locked` whenever `Cargo.lock` exists.
 - Updated `master-docker-publish.yml` pre-build gate to reject floating `git clone -b develop/main/master` and `go work init` in `Dockerfile`s, removed unused `FLEET_SYNC_SHA`, and wired `secrets: fleet_token=${{ secrets.FLEET_ACCESS_TOKEN }}`.
+
+## 2026-12-09 (CI Hotfix) — Stale CGO Header Cache Guard
+- Hardened `master-ci.yml` (`Sync-ID: 2026-12-09-CI-004`) `build_pinned_ffi` cache check so cached `~/.bastien/lib/*.h` headers containing legacy relative `../../src/cgo_bridge/` includes are automatically rebuilt.

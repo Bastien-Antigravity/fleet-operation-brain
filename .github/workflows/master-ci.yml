@@ -1,5 +1,5 @@
 # [FLEET-ARCHITECT] Centralized Polyglot Continuous Integration Engine
-# Sync-ID: 2026-12-09-CI-003
+# Sync-ID: 2026-12-09-CI-004
 name: Fleet Master CI
 
 on:
@@ -152,7 +152,11 @@ jobs:
               local sha="$2"
               local libname="$3"
               local pkg="$4"
-              if [ -z "$sha" ] || [ -f "$HOME/.bastien/lib/$libname" ]; then
+              local header="$HOME/.bastien/lib/${libname%.*}.h"
+              if [ -z "$sha" ]; then
+                return 0
+              fi
+              if [ -f "$HOME/.bastien/lib/$libname" ] && [ -f "$header" ] && ! grep -q '\.\./\.\./src/cgo_bridge/' "$header" 2>/dev/null; then
                 return 0
               fi
               echo "Building pinned FFI library $libname from $repo@$sha..."

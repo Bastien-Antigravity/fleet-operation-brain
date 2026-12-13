@@ -29,7 +29,7 @@ tags:
    - Retired `vulture` across manifests and prerequisite checks; enforced `PYTHON_RETIRED_DEPENDENCY`, AST-based `PYTHON_MISSING_MANIFEST_DEPENDENCY`, and `GO_VERSION_SUBVERSION_DRIFT` in `manifest_rules.py` and `fleet_commander.py` pre-push gates.
    - Upgraded `audit_secret_leakage.py` to 1 MiB chunked binary regex streaming, gitignored incremental cursor caching, compact 1-record-per-`(file, secret)` summaries, and `pathlibPath`.
    - Defaulted `docker-deployment` `param_inspector.py` to universal atomic `ENC(...)` secret auto-migration; added `docker-deployment/requirements.txt` and `ensure_pyyaml()` Windows bootstrap.
-   - Added missing `cryptography==50.0.1` in `09-RAG-Engine` and hardened `08-Squad-Agent`/`09-RAG-Engine` Dockerfiles (`libunilog.so`, `libdistconf.so`, `libsafesocket.so`), REST/CORS security, and portable `debloat_baseline.json`.
+   - Added missing `cryptography==50.0.1` in `09-RAG-Engine`, deferred `sentence_transformers.CrossEncoder` import inside `if self._cross_encoder is None:` in `hybrid.py` for lightweight CI compatibility, staged `unilog/python/VERSION.txt` + `libunilog.so` in `08-Squad-Agent`/`09-RAG-Engine` Dockerfiles & `scaffolder` (and updated `universal-logger/unilog/python/setup.py`), and upgraded `./fleet.sh git-status` to wait for GitHub Actions `Fleet CI` + chained `workflow_run` GHCR builds by default.
    - Aligned `config-server`, `notif-server`, `web-interface`, and `01-Strategic-Nexus` `go.mod` files to `go 1.25.8` and synchronized `obsidian-brain` submodule pointers.
 4. **Tier 4 (`sandbox-testing`)**:
    - Updated `03-Orchestration/requirements.txt`, aligned `04-Mock-Provider/go.mod` to `go 1.25.8`, and synced all Go scenario lockfiles to freshly pushed Tier 0–3 commits.

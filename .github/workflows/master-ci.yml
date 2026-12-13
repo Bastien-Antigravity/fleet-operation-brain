@@ -8,7 +8,7 @@ on:
       go_version:
         required: false
         type: string
-        default: '1.25'
+        default: '1.25.8'
       python_version:
         required: false
         type: string
@@ -220,6 +220,17 @@ jobs:
               if grep -qE '=>[[:space:]]*(\.\./|\./|/)' go.mod; then
                 echo "ERROR [GO_LOCAL_REPLACE_POLLUTION]: Committed local replace directive found in $dir/go.mod!" >&2
                 grep -nE '=>[[:space:]]*(\.\./|\./|/)' go.mod >&2
+                exit 1
+              fi
+              expected_go="${{ inputs.go_version }}"
+              if ! grep -qE "^go ${expected_go}$" go.mod; then
+                echo "ERROR [GO_VERSION_SUBVERSION_DRIFT]: $dir/go.mod must declare exact 'go ${expected_go}'!" >&2
+                grep -nE '^go ' go.mod >&2 || true
+                exit 1
+              fi
+              if grep -qE '^toolchain ' go.mod && ! grep -qE "^toolchain go${expected_go}$" go.mod; then
+                echo "ERROR [GO_VERSION_SUBVERSION_DRIFT]: Conflicting toolchain directive found in $dir/go.mod!" >&2
+                grep -nE '^toolchain ' go.mod >&2
                 exit 1
               fi
             fi

@@ -1,4 +1,5 @@
-VERSION ?= $(shell cat VERSION.txt)
+VERSION := $(strip $(shell cat VERSION.txt))
+$(if $(VERSION),,$(error VERSION.txt is missing or empty))
 
 .PHONY: all build test race vet version clean
 

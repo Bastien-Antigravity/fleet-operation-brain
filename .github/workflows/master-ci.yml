@@ -147,6 +147,15 @@ jobs:
             set -a
             . ./fleet-ffi.lock
             set +a
+            retry() {
+              local n=0
+              until "$@"; do
+                n=$((n + 1))
+                [ "$n" -ge 4 ] && return 1
+                echo "Download failed (attempt $n/4), retrying in $((n * 5))s..." >&2
+                sleep $((n * 5))
+              done
+            }
             build_pinned_ffi() {
               local repo="$1"
               local sha="$2"
@@ -163,12 +172,12 @@ jobs:
               local tmpdir
               tmpdir=$(mktemp -d)
               git init "$tmpdir"
-              git -C "$tmpdir" fetch --depth 1 "https://github.com/Bastien-Antigravity/${repo}.git" "$sha"
+              retry git -C "$tmpdir" fetch --depth 1 "https://github.com/Bastien-Antigravity/${repo}.git" "$sha"
               git -C "$tmpdir" checkout FETCH_HEAD
               (
                 cd "$tmpdir"
                 if [ -f go.sum ]; then
-                  GOWORK=off go mod download
+                  retry env GOWORK=off go mod download
                   GOWORK=off go mod verify
                 fi
                 GOWORK=off CGO_ENABLED=1 CGO_CFLAGS="-D_GNU_SOURCE -std=gnu11" go build -buildmode=c-shared -o "$HOME/.bastien/lib/$libname" "$pkg"
@@ -250,7 +259,7 @@ jobs:
                 if [ "${SANDBOX_LIVE_FLEET:-false}" = "true" ]; then
                   GOWORK=off go test -v ./...
                 else
-                  GOWORK=off go test -v -run "TestScenario_PolyglotToolingParity|TestScenario_DynamicPortShiftingAndZeroHardcodedFallbacks|TestCrossRepoOpenMFELifecycleParity|TestScenario_Docker|TestPhase5HybridSecurity|TestPhase1Hardening"
+                  GOWORK=off go test -v -run "TestScenario_PolyglotToolingParity|TestScenario_DynamicPortShiftingAndZeroHardcodedFallbacks|TestCrossRepoOpenMFELifecycleParity|TestScenario_Docker|TestPhase5HybridSecurity|TestPhase1Hardening|TestDistributedConfigProtocolCompatibility"
                 fi
               elif [ "$dir" = "./02-Scenarios/private-go" ]; then
                 echo "Verifying compilation and tests of sandbox-testing private-go scenarios..."

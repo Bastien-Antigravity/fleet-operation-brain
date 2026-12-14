@@ -14,7 +14,7 @@ tags:
 Historical audit logs of fleet modifications, synchronization passes, and deployment reports across the Bastien-Antigravity ecosystem.
 
 ## 🌟 Latest Active Deployment Log
-- [[LOG-2026-12-13-Quality-Hardening-And-Go-Parity]]
+- [[LOG-2026-12-14-Distributed-Config-Lean-Hardening]]
 
 ## 📦 Archived Historical Logs
 Historical logs are stored in [`deployments/`](deployments/) with context firewall ignore rules (`.aiignore`, `.geminiignore`, `.mcpignore`) to keep AI agent working context lightweight.

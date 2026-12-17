@@ -37,4 +37,5 @@ tags:
 - `microservice-toolbox`: Go (`go vet` + `-race`), Python (`111/111`), Rust (`--no-default-features --features core` + `--all-targets` + full `cargo test`), CMake CTest (`6/6`), integration matrix (`32/32` JSON/MsgPack + `4/4` live `SafeSocket`/WireTap echo) — **PASS**.
 - `web-interface`: `./src/router/... ./src/mfe/...` — **PASS**.
 - `./fleet.sh audit --fleet`: **ALL CLEAR** (`0` blocking errors across all 16 code repos and 5 mechanical engines).
-- `FleetCommander`: `./fleet.sh push --fleet` + `./fleet.sh sync-deps --fleet` + `./fleet.sh vault-sync` + `./fleet.sh git-status --no-wait-ci`.
+- **CI Verification Hotfix (2026-12-17 UTC)**: Fixed `microservice-toolbox/cpp/tests/test_notification.cpp` (`CONFIG_PATH` RAII isolation for out-of-tree CTest `build/` binaries) and `microservice-toolbox/rust/src/config/loader.rs` (`should_fail_missing_ffi_bridge` permitting pure-Rust `log-server` local `production.yaml` offline mode when `libdistconf` is not packaged, while failing fast on broken explicit/loaded FFI), and re-synced `log-server/Cargo.lock` so all 16/16 GitHub Actions CI workflows and 8/8 GHCR builds pass.
+- `FleetCommander`: `./fleet.sh push --fleet` + `./fleet.sh sync-deps --fleet` + `./fleet.sh vault-sync` + `./fleet.sh git-status`.

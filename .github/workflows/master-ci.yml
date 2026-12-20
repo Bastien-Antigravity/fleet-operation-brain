@@ -1,5 +1,5 @@
 # [FLEET-ARCHITECT] Centralized Polyglot Continuous Integration Engine
-# Sync-ID: 2026-12-16-CI-005
+# Sync-ID: 2026-12-20-CI-006
 name: Fleet Master CI
 
 on:
@@ -31,6 +31,65 @@ jobs:
       has_dockerfile: ${{ steps.set-matrix.outputs.has_dockerfile }}
     steps:
       - uses: actions/checkout@v4
+      - name: Secret & Private-Key Leak Gate
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, subprocess, sys
+
+          PROHIBITED_NAMES = {".env", ".env.local", ".env.production", ".env.development", "id_rsa", "id_ed25519", "credentials.json"}
+          PROHIBITED_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+          BINARY_SUFFIXES = {".gz", ".zip", ".tar", ".tgz", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".pdf", ".woff", ".woff2", ".ttf", ".so", ".dylib", ".dll", ".exe", ".bin", ".pyc", ".db", ".sqlite"}
+          DUMMY_MARKERS = ("EXAMPLE", "DUMMY", "FAKE", "PLACEHOLDER", "TEST_TOKEN", "TESTKEY", "00000000", "XXXXXXXX", "REDACTED", "CHANGEME", "YOUR_")
+          PATTERNS = (
+              ("PLAINTEXT_PRIVATE_KEY", re.compile(r"-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+|DSA\s+|PRIVATE\s+)?PRIVATE\s+KEY-----")),
+              ("HARDCODED_GITHUB_TOKEN", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}\b")),
+              ("HARDCODED_GITHUB_TOKEN", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{50,255}\b")),
+              ("HARDCODED_GCP_API_KEY", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+              ("HARDCODED_AWS_KEY", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+              ("HARDCODED_BOT_TOKEN", re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{24,}\b")),
+              ("HARDCODED_BOT_TOKEN", re.compile(r"\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b")),
+              ("HARDCODED_LLM_API_KEY", re.compile(r"\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}\b")),
+          )
+
+          res = subprocess.run(["git", "ls-files"], capture_output=True, text=True, check=True)
+          violations = []
+          for rel in res.stdout.splitlines():
+              rel = rel.strip()
+              if not rel:
+                  continue
+              p = pathlib.Path(rel)
+              lname = p.name.lower()
+              if lname != ".env.example" and (lname in PROHIBITED_NAMES or lname.startswith(".env.") or lname.endswith(PROHIBITED_SUFFIXES)):
+                  violations.append(f"[TRACKED_SECRET_FILE] {rel}:1 prohibited secret/key file tracked in Git")
+                  continue
+              if p.suffix.lower() in BINARY_SUFFIXES or ".min." in p.name:
+                  continue
+              try:
+                  if p.stat().st_size > 1_048_576:
+                      continue
+                  lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()
+              except OSError:
+                  continue
+              prev = ""
+              for idx, line in enumerate(lines, start=1):
+                  ctx = prev + "\n" + line
+                  if "safe:ignore" not in ctx and "gitleaks:allow" not in ctx:
+                      for rule, pat in PATTERNS:
+                          m = pat.search(line)
+                          if m:
+                              tok = m.group(0)
+                              if not any(d in tok.upper() for d in DUMMY_MARKERS):
+                                  redacted = tok[:6] + "...[REDACTED]" if len(tok) > 10 else "[REDACTED]"
+                                  violations.append(f"[{rule}] {rel}:{idx} detected {redacted}")
+                  prev = line
+
+          if violations:
+              print("ERROR: Secret & Private-Key Leak Gate failed:", file=sys.stderr)
+              for v in violations:
+                  print("  " + v, file=sys.stderr)
+              sys.exit(1)
+          print("Secret & Private-Key Leak Gate: 0 leaks detected across tracked files.")
+          PY
       - name: Detect Languages
         id: set-matrix
         run: |
@@ -317,7 +376,11 @@ jobs:
               pip install -r requirements.txt
             fi
             if [ -f setup.py ] || [ -f pyproject.toml ]; then
-              pip install -e .
+              if [ -f pyproject.toml ] && grep -qE '^all[[:space:]]*=' pyproject.toml; then
+                pip install -e ".[all]"
+              else
+                pip install -e .
+              fi
             fi
 
             if [ "$dir" = "." ] && [ -f Makefile ] && grep -qE "^ci-test:" Makefile 2>/dev/null; then
@@ -378,9 +441,17 @@ jobs:
             if [ -f Cargo.lock ]; then
               cargo check --all-targets --locked
               cargo test --locked --verbose
+              if grep -qE '^full[[:space:]]*=' Cargo.toml; then
+                cargo check --all-targets --features full --locked
+                cargo test --features full --locked --verbose
+              fi
             else
               cargo check --all-targets
               cargo test --verbose
+              if grep -qE '^full[[:space:]]*=' Cargo.toml; then
+                cargo check --all-targets --features full
+                cargo test --features full --verbose
+              fi
             fi
             popd > /dev/null
           done < <(find . -maxdepth 3 -name "Cargo.toml" -not -path "*/target/*" -not -path "*/archive/*" -exec dirname {} \; | sort -u)

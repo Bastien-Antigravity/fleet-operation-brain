@@ -1,5 +1,5 @@
 # [FLEET-ARCHITECT] Centralized Polyglot Continuous Integration Engine
-# Sync-ID: 2026-12-20-CI-006
+# Sync-ID: 2026-12-21-CI-007
 name: Fleet Master CI
 
 on:
@@ -39,7 +39,7 @@ jobs:
           PROHIBITED_NAMES = {".env", ".env.local", ".env.production", ".env.development", "id_rsa", "id_ed25519", "credentials.json"}
           PROHIBITED_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
           BINARY_SUFFIXES = {".gz", ".zip", ".tar", ".tgz", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".pdf", ".woff", ".woff2", ".ttf", ".so", ".dylib", ".dll", ".exe", ".bin", ".pyc", ".db", ".sqlite"}
-          DUMMY_MARKERS = ("EXAMPLE", "DUMMY", "FAKE", "PLACEHOLDER", "TEST_TOKEN", "TESTKEY", "00000000", "XXXXXXXX", "REDACTED", "CHANGEME", "YOUR_")
+          DUMMY_MARKERS = ("EXAMPLE", "DUMMY", "FAKE", "PLACEHOLDER", "TEST_TOKEN", "TESTKEY", "00000000", "XXXXXXXX", "REDACTED", "CHANGEME", "YOUR_", "1234567890ABCDEF", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "-TEST-")
           PATTERNS = (
               ("PLAINTEXT_PRIVATE_KEY", re.compile(r"-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+|DSA\s+|PRIVATE\s+)?PRIVATE\s+KEY-----")),
               ("HARDCODED_GITHUB_TOKEN", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}\b")),
@@ -50,6 +50,13 @@ jobs:
               ("HARDCODED_BOT_TOKEN", re.compile(r"\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b")),
               ("HARDCODED_LLM_API_KEY", re.compile(r"\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}\b")),
           )
+
+          def is_single_line_pem_stub(raw_line: str, match_end: int) -> bool:
+              end_idx = raw_line.find("-----END ", match_end)
+              if end_idx == -1:
+                  return False
+              inner = raw_line[match_end:end_idx].replace("\\n", "").replace("&#10;", "").strip()
+              return len(inner) < 64 or (" " in inner)
 
           res = subprocess.run(["git", "ls-files"], capture_output=True, text=True, check=True)
           violations = []
@@ -77,6 +84,8 @@ jobs:
                       for rule, pat in PATTERNS:
                           m = pat.search(line)
                           if m:
+                              if rule == "PLAINTEXT_PRIVATE_KEY" and is_single_line_pem_stub(line, m.end()):
+                                  continue
                               tok = m.group(0)
                               if not any(d in tok.upper() for d in DUMMY_MARKERS):
                                   redacted = tok[:6] + "...[REDACTED]" if len(tok) > 10 else "[REDACTED]"

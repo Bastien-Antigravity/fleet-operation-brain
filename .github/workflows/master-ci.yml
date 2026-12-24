@@ -1,5 +1,5 @@
 # [FLEET-ARCHITECT] Centralized Polyglot Continuous Integration Engine
-# Sync-ID: 2026-12-21-CI-009
+# Sync-ID: 2026-12-24-CI-010
 name: Fleet Master CI
 
 on:
@@ -194,7 +194,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.bastien/lib
-          key: ${{ runner.os }}-bastien-ffi-${{ hashFiles('fleet-ffi.lock', 'Makefile', 'go.sum') }}
+          key: ${{ runner.os }}-go${{ inputs.go_version }}-bastien-ffi-${{ hashFiles('fleet-ffi.lock', 'Makefile', 'go.sum', '**/libunilog.h') }}
 
       - name: Build Core CGO Libraries (Dependencies)
         if: matrix.language != 'go'
@@ -230,10 +230,12 @@ jobs:
               local libname="$3"
               local pkg="$4"
               local header="$HOME/.bastien/lib/${libname%.*}.h"
+              local stamp="$HOME/.bastien/lib/${libname}.stamp"
+              local expected_stamp="${repo}@${sha}:go=${{ inputs.go_version }}"
               if [ -z "$sha" ]; then
                 return 0
               fi
-              if [ -f "$HOME/.bastien/lib/$libname" ] && [ -f "$header" ] && ! grep -q '\.\./\.\./src/cgo_bridge/' "$header" 2>/dev/null; then
+              if [ -f "$HOME/.bastien/lib/$libname" ] && [ -f "$header" ] && [ -f "$stamp" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$expected_stamp" ] && ! grep -q '\.\./\.\./src/cgo_bridge/' "$header" 2>/dev/null; then
                 return 0
               fi
               echo "Building pinned FFI library $libname from $repo@$sha..."
@@ -250,6 +252,7 @@ jobs:
                 fi
                 GOWORK=off CGO_ENABLED=1 CGO_CFLAGS="-D_GNU_SOURCE -std=gnu11" go build -buildmode=c-shared -o "$HOME/.bastien/lib/$libname" "$pkg"
               )
+              printf '%s\n' "$expected_stamp" > "$stamp"
               rm -rf "$tmpdir"
             }
             build_pinned_ffi "distributed-config" "${DISTRIBUTED_CONFIG_SHA:-}" "libdistconf.so" "./cmd/libdistconf"
@@ -429,10 +432,18 @@ jobs:
                 python -m py_compile ../02-Scenarios/python/*.py
               fi
             else
-              # Run pytest; allow ONLY exit code 0 (pass) or 5 (no tests collected)
+              # Run pytest; fail fast on exit code 5 when test files/directory exist so broken collection never passes green
+              has_py_tests=$(find . -maxdepth 3 \( -name "test_*.py" -o -name "*_test.py" \) -not -path "*/.venv/*" -not -path "*/archive/*" 2>/dev/null | head -n 1)
               rc=0
               pytest || rc=$?
-              if [ "$rc" -ne 0 ] && [ "$rc" -ne 5 ]; then
+              if [ "$rc" -eq 5 ]; then
+                if [ -n "$has_py_tests" ] || [ -d "tests" ]; then
+                  echo "ERROR [PYTEST_NO_TESTS_COLLECTED]: pytest exited with code 5 in $dir despite test files/directory being present!" >&2
+                  exit 5
+                else
+                  echo "::warning::No Python unit tests found in $dir (pytest exit code 5 tolerated for package-only directory)."
+                fi
+              elif [ "$rc" -ne 0 ]; then
                 exit "$rc"
               fi
             fi

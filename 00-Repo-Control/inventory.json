@@ -215,7 +215,7 @@
       "remote": "https://github.com/Bastien-Antigravity/safe-socket.git",
       "master_branch": "develop",
       "repo_type": "library",
-      "is_core": false,
+      "is_core": true,
       "modes": [
         "local"
       ]

@@ -30,9 +30,9 @@
       },
       {
         "name": "safe-socket",
-        "description": "Framed TCP socket transport protocol andCap'n Proto / Protobuf framing library",
+        "description": "Framed TCP/AutoTLS/UDP/RUDP/SHM transport protocol and polyglot C ABI library",
         "classification": "library",
-        "languages": ["go"]
+        "languages": ["go", "python", "rust", "cpp", "vba"]
       }
     ],
     "infrastructure": [

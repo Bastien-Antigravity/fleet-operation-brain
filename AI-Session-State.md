@@ -46,3 +46,9 @@ tags:
 ## 2026-12-22 (UTC) — Ecosystem Stabilization & Blind-Spot Hardening (Mission: `ECOSYSTEM-STABILIZATION-2026-12-22`)
 - **Role**: `FleetCommander`
 - **Summary**: Recorded `02-Deployment-Logs/LOG-2026-12-22-Ecosystem-Stabilization-And-Blind-Spot-Hardening.md` and orchestrated the topological fleet push across Tiers 0–4 (`ensure-frontmatter --check-all`, `./fleet.sh push --fleet`, `./fleet.sh sync-deps --fleet`, `./fleet.sh vault-sync`, `./fleet.sh git-status`).
+
+---
+
+## 2026-12-27 (UTC) — Always-Run `Fleet CI Gate` Replacing Skipped PR `notify-sandbox` Job (`Sync-ID: 2026-12-27-CI-011`)
+- **Role**: `FleetArchitect` / `FleetCommander`
+- **Summary**: Replaced the `push`-only `notify-sandbox` (`Trigger Sandbox Verification`) job in `.github/workflows/master-ci.yml` with an always-run `ci-gate` (`Fleet CI Gate`) summary job that validates `discovery` and `polyglot-matrix` results on both `push` and `pull_request` (zero `skipped` PR checks) while retaining the `push`-only `repository_dispatch` step internally.

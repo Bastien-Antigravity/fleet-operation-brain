@@ -1,5 +1,5 @@
 # [FLEET-ARCHITECT] Centralized Polyglot Continuous Integration Engine
-# Sync-ID: 2026-12-24-CI-010
+# Sync-ID: 2026-12-27-CI-011
 name: Fleet Master CI
 
 on:
@@ -604,15 +604,41 @@ jobs:
           done
 
   # ---------------------------------------------------------
-  # FLEET INTEGRATION & DISPATCH (All Non-Sandbox Code Repos)
+  # UNIFIED CI GATE & OPTIONAL PUSH SANDBOX DISPATCH
+  # Always runs on both push and pull_request (never 'skipped') so branch
+  # protection has a single deterministic status check across all repos.
   # ---------------------------------------------------------
-  notify-sandbox:
-    name: Trigger Sandbox Verification
+  ci-gate:
+    name: Fleet CI Gate
     needs: [discovery, polyglot-matrix]
     runs-on: ubuntu-latest
-    if: ${{ always() && needs.polyglot-matrix.result == 'success' && needs.discovery.outputs.matrix != '[]' && github.repository != 'Bastien-Antigravity/sandbox-testing' && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+    if: ${{ always() }}
     steps:
-      - name: Dispatch fleet-event to sandbox-testing
+      - name: Verify Upstream Discovery & Polyglot Matrix Results
+        env:
+          DISCOVERY_RESULT: ${{ needs.discovery.result }}
+          MATRIX_RESULT: ${{ needs.polyglot-matrix.result }}
+          MATRIX_JSON: ${{ needs.discovery.outputs.matrix }}
+        run: |
+          echo "Discovery result: ${DISCOVERY_RESULT} (matrix=${MATRIX_JSON})"
+          echo "Polyglot matrix result: ${MATRIX_RESULT}"
+          if [ "${DISCOVERY_RESULT}" != "success" ]; then
+            echo "ERROR: Ecosystem Discovery did not succeed (${DISCOVERY_RESULT})." >&2
+            exit 1
+          fi
+          if [ "${MATRIX_JSON}" = "[]" ]; then
+            if [ "${MATRIX_RESULT}" != "skipped" ] && [ "${MATRIX_RESULT}" != "success" ]; then
+              echo "ERROR: Unexpected matrix result for non-code repository (${MATRIX_RESULT})." >&2
+              exit 1
+            fi
+          elif [ "${MATRIX_RESULT}" != "success" ]; then
+            echo "ERROR: Polyglot test matrix did not succeed (${MATRIX_RESULT})." >&2
+            exit 1
+          fi
+          echo "✅ Fleet CI Gate passed."
+
+      - name: Dispatch fleet-event to sandbox-testing (Push Only)
+        if: ${{ needs.discovery.outputs.matrix != '[]' && github.repository != 'Bastien-Antigravity/sandbox-testing' && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
         env:
           GH_TOKEN: ${{ secrets.FLEET_ACCESS_TOKEN }}
         run: |

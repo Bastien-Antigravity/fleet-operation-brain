@@ -1,5 +1,5 @@
 # [FLEET-ARCHITECT] Centralized Polyglot Continuous Integration Engine
-# Sync-ID: 2026-12-29-CI-013
+# Sync-ID: 2026-12-29-CI-014
 name: Fleet Master CI
 
 on:
@@ -8,7 +8,7 @@ on:
       go_version:
         required: false
         type: string
-        default: '1.25.8'
+        default: '1.26.12'
       python_version:
         required: false
         type: string

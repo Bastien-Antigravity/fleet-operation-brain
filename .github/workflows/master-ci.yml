@@ -1,5 +1,5 @@
 # [FLEET-ARCHITECT] Centralized Polyglot Continuous Integration Engine
-# Sync-ID: 2026-12-27-CI-011
+# Sync-ID: 2026-12-29-CI-012
 name: Fleet Master CI
 
 on:
@@ -29,6 +29,7 @@ jobs:
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
       has_dockerfile: ${{ steps.set-matrix.outputs.has_dockerfile }}
+      has_integration: ${{ steps.set-matrix.outputs.has_integration }}
     steps:
       - uses: actions/checkout@v4
       - name: Secret & Private-Key Leak Gate
@@ -153,9 +154,15 @@ jobs:
             has_dockerfile="true"
           fi
 
-          echo "Discovered ecosystems: $langs (has_dockerfile=$has_dockerfile)"
+          has_integration="false"
+          if [ -f "integration/run_tests.sh" ]; then
+            has_integration="true"
+          fi
+
+          echo "Discovered ecosystems: $langs (has_dockerfile=$has_dockerfile, has_integration=$has_integration)"
           echo "matrix=$langs" >> "$GITHUB_OUTPUT"
           echo "has_dockerfile=$has_dockerfile" >> "$GITHUB_OUTPUT"
+          echo "has_integration=$has_integration" >> "$GITHUB_OUTPUT"
 
   polyglot-matrix:
     name: Test (${{ matrix.language }})
@@ -263,6 +270,30 @@ jobs:
       # ---------------------------------------------------------
       # GO ECOSYSTEM
       # ---------------------------------------------------------
+      - name: Verify Go Toolchain & Manifest Policy
+        if: matrix.language == 'go'
+        run: |
+          expected_go="${{ inputs.go_version }}"
+          while IFS= read -r gomod; do
+            dir=$(dirname "$gomod")
+            if grep -qE '=>[[:space:]]*(\.\./|\./|/)' "$gomod"; then
+              echo "::error title=GO_LOCAL_REPLACE_POLLUTION::Committed local replace directive found in ${gomod}" >&2
+              grep -nE '=>[[:space:]]*(\.\./|\./|/)' "$gomod" >&2
+              exit 1
+            fi
+            if ! grep -qE "^go ${expected_go}$" "$gomod"; then
+              echo "::error title=GO_TOOLCHAIN_POLICY_VIOLATION::${gomod} must declare exact 'go ${expected_go}' to match centralized master-ci.yml policy (not an application test failure)." >&2
+              grep -nE '^go ' "$gomod" >&2 || true
+              exit 1
+            fi
+            if grep -qE '^toolchain ' "$gomod" && ! grep -qE "^toolchain go${expected_go}$" "$gomod"; then
+              echo "::error title=GO_TOOLCHAIN_POLICY_VIOLATION::Conflicting toolchain directive in ${gomod}; centralized master-ci.yml requires go${expected_go}." >&2
+              grep -nE '^toolchain ' "$gomod" >&2
+              exit 1
+            fi
+          done < <(find . -maxdepth 3 -name "go.mod" -not -path "./integration/*" -not -path "*/archive/*" | sort -u)
+          echo "Go Toolchain & Manifest Policy verified (exact go ${expected_go}, zero local replace pollution)."
+
       - name: Go Native Checks & Tests
         if: matrix.language == 'go'
         env:
@@ -309,25 +340,6 @@ jobs:
                 exit 1
               else
                 echo "All Go files in $dir are properly formatted."
-              fi
-            fi
-
-            if [ -f go.mod ]; then
-              if grep -qE '=>[[:space:]]*(\.\./|\./|/)' go.mod; then
-                echo "ERROR [GO_LOCAL_REPLACE_POLLUTION]: Committed local replace directive found in $dir/go.mod!" >&2
-                grep -nE '=>[[:space:]]*(\.\./|\./|/)' go.mod >&2
-                exit 1
-              fi
-              expected_go="${{ inputs.go_version }}"
-              if ! grep -qE "^go ${expected_go}$" go.mod; then
-                echo "ERROR [GO_VERSION_SUBVERSION_DRIFT]: $dir/go.mod must declare exact 'go ${expected_go}'!" >&2
-                grep -nE '^go ' go.mod >&2 || true
-                exit 1
-              fi
-              if grep -qE '^toolchain ' go.mod && ! grep -qE "^toolchain go${expected_go}$" go.mod; then
-                echo "ERROR [GO_VERSION_SUBVERSION_DRIFT]: Conflicting toolchain directive found in $dir/go.mod!" >&2
-                grep -nE '^toolchain ' go.mod >&2
-                exit 1
               fi
             fi
 
@@ -604,13 +616,95 @@ jobs:
           done
 
   # ---------------------------------------------------------
+  # CROSS-LANGUAGE POLYGLOT INTEGRATION MATRIX (Strict 4-Language)
+  # Runs automatically for repositories providing integration/run_tests.sh.
+  # ---------------------------------------------------------
+  polyglot-integration:
+    name: Polyglot Integration Matrix
+    needs: discovery
+    if: ${{ needs.discovery.outputs.has_integration == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ inputs.go_version }}
+          cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Set up Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - name: Install System Protoc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libprotobuf-dev
+
+      - name: Configure Private Go Module Auth
+        env:
+          GH_TOKEN: ${{ secrets.FLEET_ACCESS_TOKEN }}
+        run: |
+          if [ -n "$GH_TOKEN" ]; then
+            git config --global url."https://x-access-token:${GH_TOKEN}@github.com/Bastien-Antigravity/".insteadOf "https://github.com/Bastien-Antigravity/"
+          fi
+
+      - name: Cache Compiled Native FFI Libraries
+        uses: actions/cache@v4
+        with:
+          path: ~/.bastien/lib
+          key: ${{ runner.os }}-go${{ inputs.go_version }}-bastien-ffi-${{ hashFiles('fleet-ffi.lock', 'Makefile', 'go.sum', '**/libunilog.h') }}
+
+      - name: Build Pinned Native FFI Libraries & Fetch Dependencies
+        run: |
+          mkdir -p "$HOME/.bastien/lib"
+          echo "LD_LIBRARY_PATH=$HOME/.bastien/lib:${LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          GOWORK=off make build-lib
+          GOWORK=off go mod download
+          python -m pip install --upgrade pip setuptools wheel
+          if [ -f python/pyproject.toml ] && grep -qE '^ecosystem[[:space:]]*=' python/pyproject.toml; then
+            python -m pip install -e "./python[all,ecosystem]"
+          elif [ -f python/pyproject.toml ]; then
+            python -m pip install -e "./python[all]"
+          fi
+          if [ -f rust/Cargo.lock ]; then
+            cargo fetch --manifest-path rust/Cargo.toml --locked
+          elif [ -f rust/Cargo.toml ]; then
+            cargo fetch --manifest-path rust/Cargo.toml
+          fi
+          git config --global --get-regexp '^url\..*\.insteadOf$' 2>/dev/null | awk '{print $1}' | while IFS= read -r key; do
+            [ -n "$key" ] && git config --global --unset-all "$key" || true
+          done
+
+      - name: Run Strict 4-Language Integration Matrix
+        env:
+          CI: 'true'
+          STRICT_INTEGRATION: 'true'
+          REQUIRE_SAFESOCKET: 'true'
+          GOWORK: 'off'
+        run: |
+          bash ./integration/run_tests.sh
+
+      - name: Cleanup Private Git Auth Config
+        if: always()
+        run: |
+          git config --global --get-regexp '^url\..*\.insteadOf$' 2>/dev/null | awk '{print $1}' | while IFS= read -r key; do
+            [ -n "$key" ] && git config --global --unset-all "$key" || true
+          done
+
+  # ---------------------------------------------------------
   # UNIFIED CI GATE & OPTIONAL PUSH SANDBOX DISPATCH
   # Always runs on both push and pull_request (never 'skipped') so branch
   # protection has a single deterministic status check across all repos.
   # ---------------------------------------------------------
   ci-gate:
     name: Fleet CI Gate
-    needs: [discovery, polyglot-matrix]
+    needs: [discovery, polyglot-matrix, polyglot-integration]
     runs-on: ubuntu-latest
     if: ${{ always() }}
     steps:
@@ -619,9 +713,12 @@ jobs:
           DISCOVERY_RESULT: ${{ needs.discovery.result }}
           MATRIX_RESULT: ${{ needs.polyglot-matrix.result }}
           MATRIX_JSON: ${{ needs.discovery.outputs.matrix }}
+          HAS_INTEGRATION: ${{ needs.discovery.outputs.has_integration }}
+          INTEGRATION_RESULT: ${{ needs.polyglot-integration.result }}
         run: |
-          echo "Discovery result: ${DISCOVERY_RESULT} (matrix=${MATRIX_JSON})"
+          echo "Discovery result: ${DISCOVERY_RESULT} (matrix=${MATRIX_JSON}, has_integration=${HAS_INTEGRATION})"
           echo "Polyglot matrix result: ${MATRIX_RESULT}"
+          echo "Polyglot integration result: ${INTEGRATION_RESULT}"
           if [ "${DISCOVERY_RESULT}" != "success" ]; then
             echo "ERROR: Ecosystem Discovery did not succeed (${DISCOVERY_RESULT})." >&2
             exit 1
@@ -633,6 +730,10 @@ jobs:
             fi
           elif [ "${MATRIX_RESULT}" != "success" ]; then
             echo "ERROR: Polyglot test matrix did not succeed (${MATRIX_RESULT})." >&2
+            exit 1
+          fi
+          if [ "${HAS_INTEGRATION}" = "true" ] && [ "${INTEGRATION_RESULT}" != "success" ]; then
+            echo "ERROR: Strict Polyglot Integration Matrix did not succeed (${INTEGRATION_RESULT})." >&2
             exit 1
           fi
           echo "✅ Fleet CI Gate passed."

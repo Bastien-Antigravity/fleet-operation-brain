@@ -1,5 +1,5 @@
 # [FLEET-ARCHITECT] Centralized Polyglot Continuous Integration Engine
-# Sync-ID: 2026-12-29-CI-012
+# Sync-ID: 2026-12-29-CI-013
 name: Fleet Master CI
 
 on:
@@ -409,8 +409,12 @@ jobs:
               pip install -r requirements.txt
             fi
             if [ -f setup.py ] || [ -f pyproject.toml ]; then
-              if [ -f pyproject.toml ] && grep -qE '^all[[:space:]]*=' pyproject.toml; then
+              if [ -f pyproject.toml ] && grep -qE '^all[[:space:]]*=' pyproject.toml && grep -qE '^ecosystem[[:space:]]*=' pyproject.toml; then
+                pip install -e ".[all,ecosystem]"
+              elif [ -f pyproject.toml ] && grep -qE '^all[[:space:]]*=' pyproject.toml; then
                 pip install -e ".[all]"
+              elif [ -f pyproject.toml ] && grep -qE '^ecosystem[[:space:]]*=' pyproject.toml; then
+                pip install -e ".[ecosystem]"
               else
                 pip install -e .
               fi

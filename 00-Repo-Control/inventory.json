@@ -103,11 +103,11 @@
       "path": "./obsidian-brain/10-Agent-Factory",
       "remote": "https://github.com/Bastien-Antigravity/oop-agent-factory.git",
       "master_branch": "develop",
-      "repo_type": "level2-microservice",
+      "repo_type": "orchestration",
+      "exclude_from_compliance": true,
       "is_core": false,
       "modes": [
-        "local",
-        "docker"
+        "local"
       ]
     },
     {

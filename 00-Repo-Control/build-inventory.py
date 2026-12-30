@@ -13,21 +13,34 @@ KEY PARAMETERS:
 - sys.argv: Command-line arguments forwarded to target script.
 """
 
-import sys
-import subprocess
-from pathlib import Path
+from pathlib import Path as pathPath
+from subprocess import run as subprocessRun
+from sys import argv as sysArgv, exit as sysExit, platform as sysPlatform, stderr as sysStderr
+
+# -----------------------------------------------------------------------------------------------
+
 
 def main() -> None:
-    current = Path(__file__).resolve().parent
+    current = pathPath(__file__).resolve().parent
     vault_root = current.parents[1]
     squad_dir = vault_root / "08-Squad-Agent"
     main_py = squad_dir / "main.py"
 
-    venv_py = squad_dir / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python3")
-    py_exec = str(venv_py) if venv_py.exists() else sys.executable
+    candidates = (
+        (squad_dir / ".venv" / "Scripts" / "python.exe",)
+        if sysPlatform == "win32"
+        else (squad_dir / ".venv" / "bin" / "python", squad_dir / ".venv" / "bin" / "python3")
+    )
+    venv_py = next((c for c in candidates if c.is_file()), None)
+    if venv_py is None:
+        sysStderr.write(
+            f"ERROR: Missing local virtual environment at {squad_dir / '.venv'}. "
+            f"Run 'make -C \"{squad_dir}\" setup' first.\n"
+        )
+        sysExit(1)
 
-    cmd = [py_exec, str(main_py), "build-inventory"] + sys.argv[1:]
-    sys.exit(subprocess.run(cmd).returncode)
+    cmd = [str(venv_py), str(main_py), "build-inventory"] + sysArgv[1:]
+    sysExit(subprocessRun(cmd).returncode)
 
 if __name__ == "__main__":
     main()

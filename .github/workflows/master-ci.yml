@@ -359,7 +359,7 @@ jobs:
                 if [ "${SANDBOX_LIVE_FLEET:-false}" = "true" ]; then
                   GOWORK=off go test -v ./...
                 else
-                  GOWORK=off go test -v -run "TestScenario_PolyglotToolingParity|TestScenario_DynamicPortShiftingAndZeroHardcodedFallbacks|TestCrossRepoOpenMFELifecycleParity|TestMicroserviceToolboxLoggerDropIn|TestScenario_Docker|TestPhase5HybridSecurity|TestPhase1Hardening|TestDistributedConfigProtocolCompatibility"
+                  GOWORK=off go test -v -run "TestScenario_PolyglotToolingParity|TestScenario_DynamicPortShiftingAndZeroHardcodedFallbacks|TestCrossRepoOpenMFELifecycleParity|TestMicroserviceToolboxLoggerDropIn|TestFlexibleLoggerDropIn|TestUniversalLoggerDropIn|TestScenario_Docker|TestPhase5HybridSecurity|TestPhase1Hardening|TestDistributedConfigProtocolCompatibility"
                 fi
               elif [ "$dir" = "./02-Scenarios/private-go" ]; then
                 echo "Verifying compilation and tests of sandbox-testing private-go scenarios..."
